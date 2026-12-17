@@ -19,12 +19,14 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
 from xml.sax.saxutils import escape
 
 MAX_BODY = 180
+MAX_DETAILS = 600  # Windows rejects toasts over 5 KB
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 # Windows only shows toasts sent under the ID of an installed app.
 APP_TERMINAL = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
@@ -37,6 +39,34 @@ def shorten(text):
     # Control characters are invalid in the toast XML and useless elsewhere.
     text = "".join(c for c in text if c.isprintable())
     return text if len(text) <= MAX_BODY else text[: MAX_BODY - 1] + "…"
+
+
+def plain(text):
+    """Drop the Markdown syntax that a notification would show literally."""
+    text = str(text or "")
+    text = re.sub(r"^\s*(```.*|[|:\s-]*-{3}[|:\s-]*)$", "", text, flags=re.M)  # fences, rules
+    text = re.sub(r"^\s*#{1,6}\s+", "", text, flags=re.M)
+    text = re.sub(r"^(\s*)[-*]\s+", r"\1• ", text, flags=re.M)
+    text = re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"\1", text)
+    return text.replace("**", "").replace("`", "").strip()
+
+
+def split_details(text):
+    """Split text into the always visible summary and the smaller text below it."""
+    lines = [" ".join("".join(c for c in l if c.isprintable() or c == "\t").split()) for l in text.splitlines()]
+    lines = [l for l in lines if l]
+    if not lines:
+        return "", ""
+    summary = lines.pop(0)
+    if len(summary) > MAX_BODY:
+        cut = summary.rfind(" ", 0, MAX_BODY)
+        cut = cut if cut > 0 else MAX_BODY - 1
+        lines.insert(0, "…" + summary[cut:].strip())
+        summary = summary[:cut] + "…"
+    details = "\n".join(lines)
+    if len(details) > MAX_DETAILS:
+        details = details[: MAX_DETAILS - 1] + "…"
+    return summary, details
 
 
 def describe(agent, payload):
@@ -70,17 +100,30 @@ def describe(agent, payload):
 
     if os.environ.get("AGENT_NOTIFY_PREVIEW") == "0":
         text = ""
-    return f"{name} {state} · {project}", shorten(text), key
+    return f"{name} {state} · {project}", plain(text), key
+
+
+def toast_xml(title, body):
+    summary, details = split_details(body)
+    # A group may hold more lines than plain text; Windows can collapse it in the panel.
+    group = (
+        '<group><subgroup><text hint-style="captionSubtle" hint-wrap="true">'
+        f"{escape(details)}</text></subgroup></group>"
+        if details
+        else ""
+    )
+    return (
+        '<toast><visual><binding template="ToastGeneric">'
+        f"<text>{escape(title)}</text><text>{escape(summary)}</text>{group}"
+        "</binding></visual><actions>"
+        '<action activationType="system" arguments="dismiss" content="Dismiss"/>'
+        "</actions></toast>"
+    )
 
 
 def windows_script(title, body, key):
-    xml = (
-        '<toast><visual><binding template="ToastGeneric">'
-        f"<text>{escape(title)}</text><text>{escape(body)}</text>"
-        "</binding></visual></toast>"
-    )
     # Base64 keeps agent-written text out of PowerShell's parser.
-    data = base64.b64encode(xml.encode()).decode()
+    data = base64.b64encode(toast_xml(title, body).encode()).decode()
     app = APP_TERMINAL if os.environ.get("WT_SESSION") else APP_POWERSHELL
     tag = hashlib.sha256(key.encode()).hexdigest()[:16]
     return f"""
@@ -104,13 +147,13 @@ def command(title, body, key):
             "display notification (item 2 of argv) with title (item 1 of argv)\n"
             "end run"
         )
-        return ["osascript", "-e", script, title, body]
+        return ["osascript", "-e", script, title, shorten(body)]
     if "microsoft" in platform.release().lower():
         encoded = base64.b64encode(windows_script(title, body, key).encode("utf-16-le")).decode()
         exe = shutil.which("powershell.exe") or POWERSHELL
         return [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
     # Notification servers may render the body as markup.
-    return ["notify-send", "--app-name=agent-notify", "--", title, escape(body)]
+    return ["notify-send", "--app-name=agent-notify", "--", title, escape(shorten(body))]
 
 
 def send(title, body, key, wait):
@@ -146,7 +189,7 @@ def main(argv=None):
 
     message = args.message or ("Notifications work." if args.test else "")
     try:
-        return send(args.title, shorten(message), args.title, wait=True)
+        return send(args.title, message, args.title, wait=True)
     except (OSError, subprocess.TimeoutExpired) as error:
         print(f"agent-notify: {error}", file=sys.stderr)
         return 1

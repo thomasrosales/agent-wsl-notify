@@ -23,7 +23,8 @@ Then `/reload-plugins`, or start a new session. Notifies on:
 - `StopFailure`: the turn ended on an API error (rate limit, auth...).
 - `Notification`: Claude waits for a permission or an answer.
 
-Subagents finishing do not notify. A new toast replaces the previous one of the same session (Windows only).
+Subagents finishing do not notify. On Windows the notification shows the first paragraph, then more of the message in smaller text, and a Dismiss button.
+A new one replaces the previous one of the same session.
 
 ## Other agents
 
