@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -46,6 +47,25 @@ class Describe(unittest.TestCase):
     def test_preview_can_be_disabled(self):
         with mock.patch.dict(os.environ, {"AGENT_NOTIFY_PREVIEW": "0"}):
             self.assertEqual(notify.describe("claude", {"cwd": "/p", "last_assistant_message": "secret"})[1], "")
+
+
+class SessionTitle(unittest.TestCase):
+    def title(self, *lines):
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+            f.write("\n".join(lines))
+            f.flush()
+            return notify.session_title({"transcript_path": f.name})
+
+    def test_latest_custom_title_wins(self):
+        ai = '{"type":"ai-title","aiTitle":"auto"}'
+        self.assertEqual(self.title('{"type":"user"}', ai), "auto")
+        old, new = ('{"type":"custom-title","customTitle":"%s"}' % t for t in ("old", "new"))
+        self.assertEqual(self.title(old, new, ai), "new")
+
+    def test_unknown_title_never_skips(self):
+        self.assertEqual(self.title('{"type":"user"}'), "")
+        self.assertEqual(notify.session_title({}), "")
+        self.assertEqual(notify.skip_if_watching(""), "")
 
 
 class Commands(unittest.TestCase):

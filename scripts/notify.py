@@ -103,6 +103,49 @@ def describe(agent, payload):
     return f"{name} {state} · {project}", plain(text), key
 
 
+def session_title(payload):
+    """The title Claude Code gives the terminal tab, or "" if unknown."""
+    titles = {}
+    try:
+        with open(payload.get("transcript_path") or "", encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if '-title"' in line[:60]:
+                    record = json.loads(line)
+                    titles[record.get("type")] = record.get("customTitle") or record.get("aiTitle")
+    except (OSError, ValueError):
+        pass
+    return titles.get("custom-title") or titles.get("ai-title") or ""
+
+
+def skip_if_watching(tab_title):
+    """PowerShell that exits when the focused window is Windows Terminal showing that tab.
+
+    Any doubt (other terminal, other tab, unknown title) means notify.
+    """
+    if not tab_title:
+        return ""
+    data = base64.b64encode(tab_title.encode()).decode()
+    return f"""
+try {{
+    Add-Type -Namespace AgentNotify -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+'@
+    $window = [AgentNotify.Win]::GetForegroundWindow()
+    $id = 0
+    $null = [AgentNotify.Win]::GetWindowThreadProcessId($window, [ref]$id)
+    $text = New-Object Text.StringBuilder 1024
+    $null = [AgentNotify.Win]::GetWindowText($window, $text, 1024)
+    # Claude Code puts a status symbol before the title.
+    $symbol = '^[^\\p{{L}}\\p{{N}}]+'
+    $shown = $text.ToString() -replace $symbol, ''
+    $mine = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data}')) -replace $symbol, ''
+    if ($mine -and $shown.Trim() -ceq $mine.Trim() -and (Get-Process -Id $id).ProcessName -eq 'WindowsTerminal') {{ exit 0 }}
+}} catch {{ }}
+"""
+
+
 def toast_xml(title, body):
     summary, details = split_details(body)
     # A group may hold more lines than plain text; Windows can collapse it in the panel.
@@ -121,7 +164,7 @@ def toast_xml(title, body):
     )
 
 
-def windows_script(title, body, key):
+def windows_script(title, body, key, tab_title=""):
     # Base64 keeps agent-written text out of PowerShell's parser.
     data = base64.b64encode(toast_xml(title, body).encode()).decode()
     app = APP_TERMINAL if os.environ.get("WT_SESSION") else APP_POWERSHELL
@@ -129,6 +172,7 @@ def windows_script(title, body, key):
     return f"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+{skip_if_watching(tab_title)}
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
@@ -139,7 +183,7 @@ $toast.Tag = '{tag}'
 """
 
 
-def command(title, body, key):
+def command(title, body, key, tab_title=""):
     if platform.system() == "Darwin":
         # Text goes in as argv, so it is never parsed as AppleScript.
         script = (
@@ -149,15 +193,15 @@ def command(title, body, key):
         )
         return ["osascript", "-e", script, title, shorten(body)]
     if "microsoft" in platform.release().lower():
-        encoded = base64.b64encode(windows_script(title, body, key).encode("utf-16-le")).decode()
+        encoded = base64.b64encode(windows_script(title, body, key, tab_title).encode("utf-16-le")).decode()
         exe = shutil.which("powershell.exe") or POWERSHELL
         return [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
     # Notification servers may render the body as markup.
     return ["notify-send", "--app-name=agent-notify", "--", title, escape(shorten(body))]
 
 
-def send(title, body, key, wait):
-    cmd = command(title, body, key)
+def send(title, body, key, wait, tab_title=""):
+    cmd = command(title, body, key, tab_title)
     if wait:
         return subprocess.run(cmd, timeout=30).returncode
     subprocess.Popen(
@@ -182,7 +226,7 @@ def main(argv=None):
     if args.agent:
         try:
             payload = json.loads(args.payload or sys.stdin.read())
-            send(*describe(args.agent, payload), wait=False)
+            send(*describe(args.agent, payload), wait=False, tab_title=session_title(payload))
         except Exception:  # a broken notification must not break the agent
             pass
         return 0

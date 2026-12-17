@@ -26,6 +26,14 @@ Then `/reload-plugins`, or start a new session. Notifies on:
 Subagents finishing do not notify. On Windows the notification shows the first paragraph, then more of the message in smaller text, and a Dismiss button.
 A new one replaces the previous one of the same session.
 
+### Only when you are not watching
+
+On Windows Terminal, nothing is shown if the focused window is already on that session's tab.
+Another app, another tab or another terminal program still notifies. The tab is recognised by its
+title, so two open sessions with the same name count as the same tab.
+
+macOS, Linux and the other agents always notify.
+
 ## Other agents
 
 Clone the repo first; the examples below assume `~/agent-wsl-notify`:
