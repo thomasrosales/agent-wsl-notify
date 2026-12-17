@@ -77,3 +77,7 @@ The notification shows the start of the agent's last message. Set `AGENT_NOTIFY_
 ```bash
 python3 -m unittest discover tests
 ```
+
+## License
+
+[MIT](LICENSE)
