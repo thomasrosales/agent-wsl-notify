@@ -80,20 +80,15 @@ class Commands(unittest.TestCase):
         xml = base64.b64decode(re.search(r"FromBase64String\('([^']+)'\)", script)[1]).decode()
         self.assertEqual([t.text for t in ElementTree.fromstring(xml).iter("text")], ["T", NASTY])
 
-    def test_toast_shows_first_paragraph_then_the_rest(self):
-        root = ElementTree.fromstring(notify.toast_xml("T", "Done.\n\none\ntwo"))
-        self.assertEqual([t.text for t in root.find("visual/binding").findall("text")], ["T", "Done."])
-        self.assertEqual(root.find(".//group//text").text, "one\ntwo")
+    def test_toast_shows_only_the_first_paragraph(self):
+        root = ElementTree.fromstring(notify.toast_xml("T", "\nDone.\n\none\ntwo"))
+        self.assertEqual([t.text for t in root.iter("text")], ["T", "Done."])
         self.assertEqual(root.find("actions/action").get("arguments"), "dismiss")
-        self.assertIsNone(ElementTree.fromstring(notify.toast_xml("T", "short")).find(".//group"))
 
-    def test_long_text_is_split_without_losing_words_and_fits_windows_limit(self):
-        words = [f"w{i}" for i in range(100)]
-        summary, details = notify.split_details(" ".join(words))
-        self.assertLessEqual(len(summary), notify.MAX_BODY + 1)
-        self.assertEqual((summary + " " + details).replace("…", "").split(), words)
+    def test_long_text_is_cut_and_fits_windows_limit(self):
+        self.assertEqual(len(notify.first_paragraph("a" * 500)), notify.MAX_BODY)
         for text in ("&" * 5000, "🎉" * 5000):
-            self.assertLess(len(notify.toast_xml("T", text).encode()), 5000)
+            self.assertLess(len(notify.toast_xml("T", text).encode()), 5000)  # Windows rejects toasts over 5 KB
 
     def test_markdown_is_removed(self):
         text = "## Hi\n**bold** `code` [link](https://x.y)\n- item\n|---|---|\n```py\nx = 2 * 3\n```"

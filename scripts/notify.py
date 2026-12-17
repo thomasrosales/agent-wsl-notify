@@ -26,7 +26,6 @@ import sys
 from xml.sax.saxutils import escape
 
 MAX_BODY = 180
-MAX_DETAILS = 600  # Windows rejects toasts over 5 KB
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 # Windows only shows toasts sent under the ID of an installed app.
 APP_TERMINAL = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
@@ -51,22 +50,8 @@ def plain(text):
     return text.replace("**", "").replace("`", "").strip()
 
 
-def split_details(text):
-    """Split text into the always visible summary and the smaller text below it."""
-    lines = [" ".join("".join(c for c in l if c.isprintable() or c == "\t").split()) for l in text.splitlines()]
-    lines = [l for l in lines if l]
-    if not lines:
-        return "", ""
-    summary = lines.pop(0)
-    if len(summary) > MAX_BODY:
-        cut = summary.rfind(" ", 0, MAX_BODY)
-        cut = cut if cut > 0 else MAX_BODY - 1
-        lines.insert(0, "…" + summary[cut:].strip())
-        summary = summary[:cut] + "…"
-    details = "\n".join(lines)
-    if len(details) > MAX_DETAILS:
-        details = details[: MAX_DETAILS - 1] + "…"
-    return summary, details
+def first_paragraph(text):
+    return next(filter(None, map(shorten, text.splitlines())), "")
 
 
 def describe(agent, payload):
@@ -147,17 +132,9 @@ try {{
 
 
 def toast_xml(title, body):
-    summary, details = split_details(body)
-    # A group may hold more lines than plain text; Windows can collapse it in the panel.
-    group = (
-        '<group><subgroup><text hint-style="captionSubtle" hint-wrap="true">'
-        f"{escape(details)}</text></subgroup></group>"
-        if details
-        else ""
-    )
     return (
         '<toast><visual><binding template="ToastGeneric">'
-        f"<text>{escape(title)}</text><text>{escape(summary)}</text>{group}"
+        f"<text>{escape(title)}</text><text>{escape(first_paragraph(body))}</text>"
         "</binding></visual><actions>"
         '<action activationType="system" arguments="dismiss" content="Dismiss"/>'
         "</actions></toast>"
