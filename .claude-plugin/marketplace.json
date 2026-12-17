@@ -1,0 +1,12 @@
+{
+  "name": "agent-wsl-notify",
+  "description": "Desktop notifications for coding agents",
+  "owner": { "name": "Thomas Rosales" },
+  "plugins": [
+    {
+      "name": "agent-wsl-notify",
+      "source": "./",
+      "description": "Desktop notification when Claude finishes or needs you"
+    }
+  ]
+}

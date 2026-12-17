@@ -1,0 +1,6 @@
+{
+  "name": "agent-wsl-notify",
+  "version": "0.1.0",
+  "description": "Desktop notification (Windows via WSL, macOS, Linux) when Claude finishes or needs you",
+  "author": { "name": "Thomas Rosales" }
+}
