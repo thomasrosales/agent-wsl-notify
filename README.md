@@ -1,16 +1,21 @@
 # agent-wsl-notify
 
 Desktop notification when a coding agent finishes, fails, or needs you.
-Windows toast from WSL, Notification Center on macOS, `notify-send` on Linux.
-Needs only `python3` (plus `notify-send`, package `libnotify-bin`, on native Linux).
+Works with Claude Code, Codex, opencode and Gemini CLI.
 
-![Windows toast: "Claude finished" with the session name, the first paragraph of the reply, and a Dismiss button](docs/windows-toast.png)
+<p align="center">
+  <img src="docs/windows-toast.png" width="380" alt="Windows toast: &quot;Claude finished&quot; with the session name, the first paragraph of the reply, and a Dismiss button">
+</p>
 
-Check that notifications reach your desktop, from a clone of this repo:
+| Platform | Shows as |
+| --- | --- |
+| Windows (from WSL) | Toast, with the agent's icon and session name |
+| macOS | Notification Center |
+| Linux | `notify-send` (package `libnotify-bin`) |
 
-```bash
-python3 scripts/notify.py --test
-```
+Needs only `python3`.
+
+**Contents:** [Claude Code](#claude-code) · [Other agents](#other-agents) · [Privacy](#privacy) · [Tests](#tests)
 
 ## Claude Code
 
@@ -19,20 +24,21 @@ claude plugin marketplace add thomasrosales/agent-wsl-notify
 claude plugin install agent-wsl-notify@agent-wsl-notify
 ```
 
-Then `/reload-plugins`, or start a new session. Notifies on:
+Then `/reload-plugins`, or start a new session. To check that notifications reach your desktop, from a clone of this repo:
 
-- `Stop`: Claude finished. The title says so if background work is still running.
-- `StopFailure`: the turn ended on an API error (rate limit, auth...).
-- `Notification`: Claude waits for a permission or an answer.
+```bash
+python3 scripts/notify.py --test
+```
 
-Subagents finishing do not notify. On Windows the notification shows the first paragraph of the message and a Dismiss button.
-A new one replaces the previous one of the same session.
+### When it notifies
 
-On Windows the notification comes from "Claude · <session>" with Claude's icon, not from the terminal.
-`<session>` is the name given with `--name` or `/rename`, else the agent given with `--agent`; with neither,
-the header is just "Claude". Each session's notifications are grouped. To do that it copies the icon to `%LOCALAPPDATA%\agent-notify\`
-and registers one `AgentNotify.claude.<id>` per session under `HKCU\Software\Classes\AppUserModelId`;
-entries unused for 7 days are removed. Elsewhere `<session>` ends the title. Clicking the notification only closes it.
+| Hook | Meaning |
+| --- | --- |
+| `Stop` | Claude finished. The title says so if background work is still running. |
+| `StopFailure` | The turn ended on an API error (rate limit, auth...). |
+| `Notification` | Claude waits for a permission or an answer. |
+
+Subagents finishing do not notify.
 
 ### Only when you are not watching
 
@@ -42,6 +48,23 @@ title, so two open sessions with the same name count as the same tab.
 
 macOS, Linux and the other agents always notify.
 
+### On Windows
+
+- The notification comes from "Claude · `<session>`" with Claude's icon, not from the terminal.
+  `<session>` is the name given with `--name` or `/rename`, else the agent given with `--agent`;
+  with neither, the header is just "Claude". Elsewhere `<session>` ends the title.
+- It shows the first paragraph of the message and a Dismiss button. Clicking it only closes it.
+- A new notification replaces the previous one of the same session, and each session's notifications are grouped.
+
+<details>
+<summary>What it changes on Windows</summary>
+
+To show its own name and icon, it copies the icon to `%LOCALAPPDATA%\agent-notify\` and registers one
+`AgentNotify.claude.<id>` per session under `HKCU\Software\Classes\AppUserModelId`.
+Entries unused for 7 days are removed.
+
+</details>
+
 ## Other agents
 
 Clone the repo first; the examples below assume `~/agent-wsl-notify`:
@@ -50,7 +73,8 @@ Clone the repo first; the examples below assume `~/agent-wsl-notify`:
 git clone git@github.com:thomasrosales/agent-wsl-notify.git ~/agent-wsl-notify
 ```
 
-### Codex
+<details>
+<summary><b>Codex</b></summary>
 
 `~/.codex/config.toml`, at the top level (before any `[table]`):
 
@@ -58,14 +82,20 @@ git clone git@github.com:thomasrosales/agent-wsl-notify.git ~/agent-wsl-notify
 notify = ["python3", "/home/YOU/agent-wsl-notify/scripts/notify.py", "--agent", "codex"]
 ```
 
-### opencode
+</details>
+
+<details>
+<summary><b>opencode</b></summary>
 
 ```bash
 mkdir -p ~/.config/opencode/plugins
 ln -s ~/agent-wsl-notify/opencode/agent-notify.js ~/.config/opencode/plugins/
 ```
 
-### Gemini CLI
+</details>
+
+<details>
+<summary><b>Gemini CLI</b></summary>
 
 `~/.gemini/settings.json`:
 
@@ -79,17 +109,22 @@ ln -s ~/agent-wsl-notify/opencode/agent-notify.js ~/.config/opencode/plugins/
 }
 ```
 
+</details>
+
+<details>
+<summary><b>Anything else</b></summary>
+
+```bash
+make build; python3 ~/agent-wsl-notify/scripts/notify.py --title "Build done" --message "exit $?"
+```
+
+</details>
+
 ### Icons
 
 An agent with an icon at `icons/<agent>.png` (the name given to `--agent`) gets its own name and icon
 in Windows notifications, and the icon on Linux. Add a PNG there, and the display name to `AGENT_NAMES`
 in `scripts/notify.py`, to do the same for Codex, Gemini or opencode. Agents without an icon notify as the terminal.
-
-### Anything else
-
-```bash
-make build; python3 ~/agent-wsl-notify/scripts/notify.py --title "Build done" --message "exit $?"
-```
 
 ## Privacy
 
