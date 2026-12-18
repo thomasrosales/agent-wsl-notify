@@ -4,6 +4,8 @@ Desktop notification when a coding agent finishes, fails, or needs you.
 Windows toast from WSL, Notification Center on macOS, `notify-send` on Linux.
 Needs only `python3` (plus `notify-send`, package `libnotify-bin`, on native Linux).
 
+![Windows toast: "Claude finished" with the session name, the first paragraph of the reply, and a Dismiss button](docs/windows-toast.png)
+
 Check that notifications reach your desktop, from a clone of this repo:
 
 ```bash
