@@ -49,22 +49,30 @@ class Describe(unittest.TestCase):
             self.assertEqual(notify.describe("claude", {"cwd": "/p", "last_assistant_message": "secret"})[1], "")
 
 
-class SessionTitle(unittest.TestCase):
-    def title(self, *lines):
+class SessionNames(unittest.TestCase):
+    def names(self, *lines):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
             f.write("\n".join(lines))
             f.flush()
-            return notify.session_title({"transcript_path": f.name})
+            return notify.session_names({"transcript_path": f.name})
+
+    AI = '{"type":"ai-title","aiTitle":"auto"}'
+    AGENT = '{"type":"agent-setting","agentSetting":"orchestrator"}'
 
     def test_latest_custom_title_wins(self):
-        ai = '{"type":"ai-title","aiTitle":"auto"}'
-        self.assertEqual(self.title('{"type":"user"}', ai), "auto")
+        names = self.names('{"type":"user"}', self.AI)
+        self.assertEqual((notify.session_title(names), notify.session_label(names)), ("auto", ""))
         old, new = ('{"type":"custom-title","customTitle":"%s"}' % t for t in ("old", "new"))
-        self.assertEqual(self.title(old, new, ai), "new")
+        names = self.names(old, new, self.AI, self.AGENT)
+        self.assertEqual((notify.session_title(names), notify.session_label(names)), ("new", "new"))
+
+    def test_label_falls_back_to_the_agent_then_nothing(self):
+        self.assertEqual(notify.session_label(self.names(self.AI, self.AGENT)), "orchestrator")
+        self.assertEqual(notify.session_label(self.names(self.AI)), "")
 
     def test_unknown_title_never_skips(self):
-        self.assertEqual(self.title('{"type":"user"}'), "")
-        self.assertEqual(notify.session_title({}), "")
+        self.assertEqual(notify.session_title(self.names('{"type":"user"}')), "")
+        self.assertEqual(notify.session_names({}), {})
         self.assertEqual(notify.skip_if_watching(""), "")
 
 
@@ -94,6 +102,29 @@ class Commands(unittest.TestCase):
         text = "## Hi\n**bold** `code` [link](https://x.y)\n- item\n|---|---|\n```py\nx = 2 * 3\n```"
         self.assertEqual([l for l in notify.plain(text).splitlines() if l], ["Hi", "bold code link", "• item", "x = 2 * 3"])
 
+    def test_windows_header_is_the_agent_and_session(self):
+        def script(agent, session="Fix login"):
+            with mock.patch("platform.system", return_value="Linux"), \
+                 mock.patch("platform.release", return_value="5.15-microsoft-standard-WSL2"), \
+                 mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "Ubuntu", "WT_SESSION": "x"}):
+                return base64.b64decode(notify.command("T", "b", "k", agent=agent, label=session)[-1]).decode("utf-16-le")
+
+        def title(script):
+            xml = base64.b64decode(re.search(r"LoadXml\(.*FromBase64String\('([^']+)'\)", script)[1]).decode()
+            return next(ElementTree.fromstring(xml).iter("text")).text
+
+        claude = script("claude")
+        self.assertRegex(claude, r"CreateToastNotifier\('AgentNotify\.claude\.[0-9a-f]{12}'\)")
+        self.assertIn("DisplayName 'Claude · Fix login'", claude)
+        self.assertIn("\\\\wsl$\\Ubuntu\\", claude)
+        self.assertEqual(title(claude), "T")
+        self.assertIn("DisplayName 'Claude'", script("claude", ""))
+        self.assertIn("DisplayName 'Claude · it''s'", script("claude", "it's"))
+        for agent in ("nothing-here", "../claude", ""):
+            other = script(agent)
+            self.assertIn(f"CreateToastNotifier('{notify.APP_TERMINAL}')", other)
+            self.assertEqual(title(other), "T · Fix login")
+
     def test_macos_text_is_argv(self):
         cmd = self.command("Darwin", "25")
         self.assertEqual(cmd[0], "osascript")
@@ -104,6 +135,9 @@ class Commands(unittest.TestCase):
         cmd = self.command("Linux", "6.8-generic")
         self.assertEqual(cmd[0], "notify-send")
         self.assertIn("&lt;b&gt;", cmd[-1])
+        with mock.patch("platform.system", return_value="Linux"), mock.patch("platform.release", return_value="6.8"):
+            cmd = notify.command("T", "b", "k", agent="claude")
+        self.assertIn(f"--icon={notify.ICONS / 'claude.png'}", cmd)
 
 
 class NeverDisturbsTheAgent(unittest.TestCase):

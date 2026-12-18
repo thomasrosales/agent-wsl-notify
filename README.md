@@ -26,6 +26,12 @@ Then `/reload-plugins`, or start a new session. Notifies on:
 Subagents finishing do not notify. On Windows the notification shows the first paragraph of the message and a Dismiss button.
 A new one replaces the previous one of the same session.
 
+On Windows the notification comes from "Claude · <session>" with Claude's icon, not from the terminal.
+`<session>` is the name given with `--name` or `/rename`, else the agent given with `--agent`; with neither,
+the header is just "Claude". Each session's notifications are grouped. To do that it copies the icon to `%LOCALAPPDATA%\agent-notify\`
+and registers one `AgentNotify.claude.<id>` per session under `HKCU\Software\Classes\AppUserModelId`;
+entries unused for 7 days are removed. Elsewhere `<session>` ends the title. Clicking the notification only closes it.
+
 ### Only when you are not watching
 
 On Windows Terminal, nothing is shown if the focused window is already on that session's tab.
@@ -70,6 +76,12 @@ ln -s ~/agent-wsl-notify/opencode/agent-notify.js ~/.config/opencode/plugins/
   }
 }
 ```
+
+### Icons
+
+An agent with an icon at `icons/<agent>.png` (the name given to `--agent`) gets its own name and icon
+in Windows notifications, and the icon on Linux. Add a PNG there, and the display name to `AGENT_NAMES`
+in `scripts/notify.py`, to do the same for Codex, Gemini or opencode. Agents without an icon notify as the terminal.
 
 ### Anything else
 

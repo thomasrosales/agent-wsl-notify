@@ -11,6 +11,7 @@ Hooks must never disturb the agent, so agent mode always exits 0, prints nothing
 and sends from a detached process. --test waits and reports errors.
 
 AGENT_NOTIFY_PREVIEW=0 leaves the agent's text out of the notification.
+icons/<agent>.png, if present, is the notification's icon (Windows and Linux).
 """
 
 import argparse
@@ -23,14 +24,35 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 MAX_BODY = 180
+MAX_SESSION = 60
+APP_LIFETIME_DAYS = 7
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 # Windows only shows toasts sent under the ID of an installed app.
 APP_TERMINAL = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
 APP_POWERSHELL = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
 AGENT_NAMES = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "opencode": "opencode"}
+ICONS = Path(__file__).resolve().parent.parent / "icons"
+
+
+def agent_icon(agent):
+    """icons/<agent>.png, or None if that agent has no icon."""
+    if not agent or not re.fullmatch(r"[a-z0-9_-]+", agent):
+        return None
+    icon = ICONS / f"{agent}.png"
+    return icon if icon.is_file() else None
+
+
+def ps_string(text):
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def with_session(title, session):
+    session = shorten(session)[:MAX_SESSION]
+    return f"{title} · {session}" if session else title
 
 
 def shorten(text):
@@ -88,18 +110,37 @@ def describe(agent, payload):
     return f"{name} {state} · {project}", plain(text), key
 
 
-def session_title(payload):
-    """The title Claude Code gives the terminal tab, or "" if unknown."""
-    titles = {}
+NAME_RECORDS = {
+    "custom-title": "customTitle",  # --name or /rename
+    "ai-title": "aiTitle",  # generated after the first exchange
+    "agent-name": "agentName",  # --name
+    "agent-setting": "agentSetting",  # --agent
+}
+
+
+def session_names(payload):
+    """The latest value of each NAME_RECORDS record in Claude Code's transcript."""
+    names = {}
     try:
         with open(payload.get("transcript_path") or "", encoding="utf-8", errors="replace") as lines:
             for line in lines:
-                if '-title"' in line[:60]:
+                if any(f'"type":"{kind}"' in line[:40] for kind in NAME_RECORDS):
                     record = json.loads(line)
-                    titles[record.get("type")] = record.get("customTitle") or record.get("aiTitle")
-    except (OSError, ValueError):
+                    kind = record.get("type")
+                    names[kind] = record.get(NAME_RECORDS.get(kind, "")) or names.get(kind)
+    except (OSError, ValueError, AttributeError):
         pass
-    return titles.get("custom-title") or titles.get("ai-title") or ""
+    return names
+
+
+def session_title(names):
+    """The title Claude Code gives the terminal tab, or "" if unknown."""
+    return names.get("custom-title") or names.get("ai-title") or ""
+
+
+def session_label(names):
+    """What names the session in the notification: its name, else its agent, else ""."""
+    return names.get("custom-title") or names.get("agent-name") or names.get("agent-setting") or ""
 
 
 def skip_if_watching(tab_title):
@@ -141,15 +182,47 @@ def toast_xml(title, body):
     )
 
 
-def windows_script(title, body, key, tab_title=""):
+def register_app(agent, icon, key, session):
+    """PowerShell that registers the session as a toast sender named "<Agent> · <session label>".
+
+    Windows shows that name and the agent's icon in the toast header instead of the terminal's,
+    and groups each session's toasts. One app per session, so they are pruned after
+    APP_LIFETIME_DAYS unused. The icon is copied out of WSL because Windows reads it lazily,
+    from its own disk.
+    """
+    distro = os.environ.get("WSL_DISTRO_NAME")
+    if not icon or not distro:
+        return None, ""
+    source = f"\\\\wsl$\\{distro}" + str(icon).replace("/", "\\")
+    app = f"AgentNotify.{agent}.{hashlib.sha256(key.encode()).hexdigest()[:12]}"
+    return app, f"""
+$icon = Join-Path $env:LOCALAPPDATA ('agent-notify\\' + {ps_string(agent)} + '.png')
+$null = New-Item -ItemType Directory -Force (Split-Path $icon)
+Copy-Item -LiteralPath {ps_string(source)} -Destination $icon -Force
+$apps = 'HKCU:\\Software\\Classes\\AppUserModelId'
+$cutoff = (Get-Date).AddDays(-{APP_LIFETIME_DAYS}).ToFileTimeUtc()
+Get-ChildItem $apps | Where-Object {{ $_.PSChildName -like 'AgentNotify.*' -and $_.GetValue('LastUsed', 0) -lt $cutoff }} | Remove-Item -Recurse
+$key = "$apps\\{app}"
+$null = New-Item -Force $key
+Set-ItemProperty $key DisplayName {ps_string(with_session(AGENT_NAMES.get(agent, agent), session))}
+Set-ItemProperty $key IconUri $icon
+$null = New-ItemProperty $key LastUsed -PropertyType QWord -Value (Get-Date).ToFileTimeUtc() -Force
+"""
+
+
+def windows_script(title, body, key, tab_title="", agent="", label=""):
+    app, register = register_app(agent, agent_icon(agent), key, label)
+    if not app:  # no header of our own: the session goes in the title
+        app = APP_TERMINAL if os.environ.get("WT_SESSION") else APP_POWERSHELL
+        title = with_session(title, label)
     # Base64 keeps agent-written text out of PowerShell's parser.
     data = base64.b64encode(toast_xml(title, body).encode()).decode()
-    app = APP_TERMINAL if os.environ.get("WT_SESSION") else APP_POWERSHELL
     tag = hashlib.sha256(key.encode()).hexdigest()[:16]
     return f"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 {skip_if_watching(tab_title)}
+{register}
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
@@ -160,7 +233,7 @@ $toast.Tag = '{tag}'
 """
 
 
-def command(title, body, key, tab_title=""):
+def command(title, body, key, tab_title="", agent="", label=""):
     if platform.system() == "Darwin":
         # Text goes in as argv, so it is never parsed as AppleScript.
         script = (
@@ -168,17 +241,19 @@ def command(title, body, key, tab_title=""):
             "display notification (item 2 of argv) with title (item 1 of argv)\n"
             "end run"
         )
-        return ["osascript", "-e", script, title, shorten(body)]
+        return ["osascript", "-e", script, with_session(title, label), shorten(body)]
     if "microsoft" in platform.release().lower():
-        encoded = base64.b64encode(windows_script(title, body, key, tab_title).encode("utf-16-le")).decode()
+        encoded = base64.b64encode(windows_script(title, body, key, tab_title, agent, label).encode("utf-16-le")).decode()
         exe = shutil.which("powershell.exe") or POWERSHELL
         return [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
     # Notification servers may render the body as markup.
-    return ["notify-send", "--app-name=agent-notify", "--", title, escape(shorten(body))]
+    icon = agent_icon(agent)
+    return ["notify-send", "--app-name=agent-notify", *([f"--icon={icon}"] if icon else []),
+            "--", with_session(title, label), escape(shorten(body))]
 
 
-def send(title, body, key, wait, tab_title=""):
-    cmd = command(title, body, key, tab_title)
+def send(title, body, key, wait, tab_title="", agent="", label=""):
+    cmd = command(title, body, key, tab_title, agent, label)
     if wait:
         return subprocess.run(cmd, timeout=30).returncode
     subprocess.Popen(
@@ -203,7 +278,9 @@ def main(argv=None):
     if args.agent:
         try:
             payload = json.loads(args.payload or sys.stdin.read())
-            send(*describe(args.agent, payload), wait=False, tab_title=session_title(payload))
+            names = session_names(payload)
+            send(*describe(args.agent, payload), wait=False, tab_title=session_title(names),
+                 agent=args.agent, label=session_label(names))
         except Exception:  # a broken notification must not break the agent
             pass
         return 0
